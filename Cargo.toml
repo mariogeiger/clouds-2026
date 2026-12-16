@@ -1,0 +1,28 @@
+[package]
+name = "clouds"
+version = "0.1.0"
+edition = "2024"
+description = "Clouds 2026: wind, clouds, rain and forest over the Matterhorn, on the GPU in the browser"
+license = "MIT"
+repository = "https://github.com/mariogeiger/clouds-2026"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bytemuck = { version = "1.25.2", features = ["derive"] }
+glam = { version = "0.34.3", features = ["bytemuck"] }
+wgpu = "31.0.1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1.7"
+js-sys = "0.3.107"
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+web-sys = "0.3.107"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = "1.0.3"
+
+[dev-dependencies]
+naga = { version = "31.0.1", features = ["wgsl-in"] }
