@@ -51,6 +51,11 @@ fn main() {
     let t = Instant::now();
     let mut atm = Atmosphere::new(&gpu, &setup);
     gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    for (name, field) in [("PRE", &mut atm.pressure.pre), ("POST", &mut atm.pressure.post), ("BOTTOM", &mut atm.pressure.bottom)] {
+        if let Ok(v) = std::env::var(name) {
+            *field = v.parse().unwrap();
+        }
+    }
     println!("set up in {:.2} s; multigrid levels {:?}", t.elapsed().as_secs_f64(), atm.pressure.dims());
 
     // The solver alone: residual after each V-cycle on the resting wind's divergence.
@@ -78,6 +83,9 @@ fn main() {
         println!();
     }
     atm.rest(&gpu);
+    if let Ok(v) = std::env::var("VCYCLES") {
+        atm.vcycles = v.parse().unwrap();
+    }
 
     let report = |atm: &Atmosphere| {
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
@@ -89,7 +97,7 @@ fn main() {
         let left = read(&gpu, &atm.rhs);
         let flux = atm.layers[0].rho as f64 * atm.layers[atm.n[2] as usize / 2].u as f64;
         let max_left = left.iter().fold(0.0f64, |m, &a| m.max(a.abs() as f64)) / flux;
-        let air = read(&gpu, &atm.air);
+        let air = read(&gpu, atm.air());
         let w = read(&gpu, &atm.w);
         let (mut cloud, mut rain, mut cloudy) = (0.0, 0.0, 0usize);
         let cell = d * d * d;

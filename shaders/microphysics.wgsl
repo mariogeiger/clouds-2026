@@ -5,31 +5,23 @@
 // subsaturated air evaporates at the rate of Klemp & Wilhelmson (1978), its latent heat taken
 // from the air. In the lowest air of each column the sun's warming of the ground enters as a
 // heat flux, sensible over bare ground, latent in part where the forest transpires, and the
-// precipitation leaving through the ground is tallied, rain apart from snow. Rock cells copy the air above them, so interpolation near the ground sees air.
-// The kernel also writes what the renderer draws: saturation excess, precipitation and
-// temperature, coded in an rgba8unorm 3D texture as coding.wgsl says.
+// precipitation leaving through the ground is tallied, rain apart from snow. Rock cells copy
+// the air carried to the cell above them, so interpolation near the ground sees air.
+// Each cell also writes what the renderer draws: saturation excess, precipitation and
+// temperature, coded in an rgba8unorm 3D texture as coding.wgsl says. advect_air.wgsl calls
+// these on the air it has just carried.
 
-@group(0) @binding(3) var<storage, read> moved: array<vec4<f32>>;
-@group(0) @binding(4) var<storage, read_write> air: array<vec4<f32>>;
-@group(0) @binding(5) var<storage, read_write> ground: array<vec4<f32>>;
-@group(0) @binding(6) var density: texture_storage_3d<rgba8unorm, write>;
-@group(0) @binding(7) var<storage, read> cover: array<f32>;
+@group(0) @binding(10) var<storage, read_write> ground: array<vec4<f32>>;
+@group(0) @binding(11) var density: texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(12) var<storage, read> cover: array<f32>;
 
-@compute @workgroup_size(16, 4, 4)
-fn microphysics(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (any(id >= grid.n)) { return; }
+// What the air `moved` into the air cell `id` becomes over the step.
+fn microphysics(id: vec3<u32>, moved: vec4<f32>) -> vec4<f32> {
     let floor = floor_at(id.x, id.y);
-    let c = at(id.x, id.y, id.z);
-    if (id.z < floor) {
-        let above = moved[at(id.x, id.y, floor)];
-        air[c] = vec4<f32>(above.x, above.y, 0.0, above.w);
-        textureStore(density, id, vec4<f32>(code_excess(-QC_MAX), 0.0, code_temperature(above.w), 1.0));
-        return;
-    }
     let l = layers[id.z];
-    var thl = moved[c].x;
-    var qt = max(moved[c].y, 0.0);
-    var qr = max(moved[c].z, 0.0);
+    var thl = moved.x;
+    var qt = max(moved.y, 0.0);
+    var qr = max(moved.z, 0.0);
     let m = adjust(thl, qt, l.exner, l.p);
     let heat = latent_heat(m.t) / (CP * l.exner);  // θl change per unit of water condensed
 
@@ -73,6 +65,13 @@ fn microphysics(@builtin(global_invocation_id) id: vec3<u32>) {
         g.w = m.t;
         ground[col] = g;
     }
-    air[c] = vec4<f32>(thl, qt, qr, m.t);
     textureStore(density, id, vec4<f32>(code_excess(qt - m.qs), sqrt(qr / QR_MAX), code_temperature(m.t), 1.0));
+    return vec4<f32>(thl, qt, qr, m.t);
+}
+
+// What the rock cell `id` holds: the air `above` carried into the lowest air cell over it,
+// without precipitation.
+fn rock(id: vec3<u32>, above: vec4<f32>) -> vec4<f32> {
+    textureStore(density, id, vec4<f32>(code_excess(-QC_MAX), 0.0, code_temperature(above.w), 1.0));
+    return vec4<f32>(above.x, above.y, 0.0, above.w);
 }

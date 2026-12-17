@@ -9,14 +9,12 @@
 @group(0) @binding(4) var<storage, read> v: array<f32>;
 @group(0) @binding(5) var<storage, read> w: array<f32>;
 @group(0) @binding(6) var<storage, read> air: array<vec4<f32>>;
+@group(0) @binding(8) var centred: texture_3d<f32>;
+@group(0) @binding(9) var trilinear: sampler;
 
 // Velocity at p, in cells per second.
 fn velocity(p: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(
-        sample_u(p - vec3<f32>(0.0, 0.5, 0.5)),
-        sample_v(p - vec3<f32>(0.5, 0.0, 0.5)),
-        sample_w(p - vec3<f32>(0.5, 0.5, 0.0)),
-    ) / grid.d;
+    return textureSampleLevel(centred, trilinear, p / vec3<f32>(grid.n), 0.0).xyz / grid.d;
 }
 
 fn departure(p: vec3<f32>) -> vec3<f32> {

@@ -26,7 +26,7 @@ fn advect(tail: &str) -> String {
 }
 
 pub fn advect_air() -> String {
-    advect(include_str!("../shaders/advect_air.wgsl"))
+    advect(&[CODING, include_str!("../shaders/microphysics.wgsl"), include_str!("../shaders/advect_air.wgsl")].concat())
 }
 
 pub fn advect_wind() -> String {
@@ -34,10 +34,6 @@ pub fn advect_wind() -> String {
 }
 
 const CODING: &str = include_str!("../shaders/coding.wgsl");
-
-pub fn microphysics() -> String {
-    [COMMON, THERMO, CODING, include_str!("../shaders/microphysics.wgsl")].concat()
-}
 
 pub fn project() -> String {
     [COMMON, include_str!("../shaders/project.wgsl")].concat()
@@ -110,7 +106,6 @@ pub fn all() -> Vec<(&'static str, String)> {
     vec![
         ("advect_air", advect_air()),
         ("advect_wind", advect_wind()),
-        ("microphysics", microphysics()),
         ("project", project()),
         ("ecology", ecology()),
         ("pressure fine", pressure(true)),

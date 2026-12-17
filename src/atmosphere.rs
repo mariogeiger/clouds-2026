@@ -4,15 +4,16 @@
 //! liquid-water potential temperature θl, total water qt, precipitation qr and the temperature
 //! T found with them, packed as one vec4 per cell. A step (shaders/*.wgsl):
 //!
-//! 1. advect_air: θl, qt, qr carried semi-Lagrangian by the wind, qr also falling;
-//! 2. microphysics: condensation by saturation adjustment, Kessler rain, evaporation, the
+//! 1. advect_air: θl, qt, qr carried semi-Lagrangian by the wind, qr also falling, then the
+//!    microphysics: condensation by saturation adjustment, Kessler rain, evaporation, the
 //!    ground's heat, the forest's breath and the precipitation that reaches the ground;
-//! 3. advect_u, advect_v, advect_w: the wind carried by itself, buoyancy, drag, sponges;
-//! 4. divergence, V-cycles of the pressure multigrid, project: the wind made to conserve mass
-//!    in the anelastic sense, ∇·(ρ0 u) = 0.
+//! 2. advect_u, advect_v, advect_w: the wind carried by itself, buoyancy, drag, sponges;
+//! 3. divergence, a V-cycle of the pressure multigrid, project: the wind made to conserve
+//!    mass in the anelastic sense, ∇·(ρ0 u) = 0, and centred for the next step's transport.
 //!
-//! The intermediate fields of steps 1 and 3 share one buffer, `moved`, which holds the air's
-//! four scalars per cell or, later in the step, the three wind components back to back.
+//! The air lives in two buffers that take turns: each step reads one and writes the other.
+//! The wind carried in step 2 waits for its projection in `moved`, its three components back
+//! to back.
 
 use crate::gpu::{Gpu, Kernel, STORAGE, Slot, whole};
 use crate::pressure::Multigrid;
@@ -64,7 +65,6 @@ impl Setup {
 struct Kernels {
     advect_air: Kernel,
     rest_air: Kernel,
-    microphysics: Kernel,
     advect: [Kernel; 3],
     divergence: Kernel,
     project: Kernel,
@@ -72,11 +72,11 @@ struct Kernels {
     rest: Kernel,
 }
 
+/// The groups of the kernels that touch the air, for each parity of the step.
 struct Groups {
-    advect_air: wgpu::BindGroup,
+    advect_air: [wgpu::BindGroup; 2],
     rest_air: wgpu::BindGroup,
-    microphysics: wgpu::BindGroup,
-    advect: [wgpu::BindGroup; 3],
+    advect: [[wgpu::BindGroup; 3]; 2],
     divergence: wgpu::BindGroup,
     project: wgpu::BindGroup,
     leftover: wgpu::BindGroup,
@@ -93,7 +93,9 @@ pub struct Atmosphere {
     pub u: wgpu::Buffer,
     pub v: wgpu::Buffer,
     pub w: wgpu::Buffer,
-    pub air: wgpu::Buffer,
+    /// The air, in turns: `air[parity]` holds the current state.
+    air: [wgpu::Buffer; 2],
+    parity: usize,
     pub moved: wgpu::Buffer,
     pub psi: wgpu::Buffer,
     pub rhs: wgpu::Buffer,
@@ -105,7 +107,10 @@ pub struct Atmosphere {
     pub density: wgpu::Texture,
     pub density_view: wgpu::TextureView,
     pub pressure: Multigrid,
-    /// V-cycles per step.
+    /// V-cycles per step. One suffices: ψ persists from step to step, so each step starts from
+    /// the last one's solution, and what a cycle leaves unsolved is solved in the next step's,
+    /// which projects the whole wind again; the transport, of quantities per unit mass along
+    /// trajectories, does not feel the mass left over.
     pub vcycles: u32,
     k: Kernels,
     g: Groups,
@@ -126,8 +131,9 @@ impl Atmosphere {
     /// Bytes of GPU memory a box of `n` cells takes, roughly.
     pub fn footprint(n: [u32; 3]) -> u64 {
         let c = n.iter().map(|&a| a as u64).product::<u64>();
-        // u v w, air and moved (vec4), ψ, rhs, residual, density (rgba8), multigrid levels.
-        c * (12 + 16 + 16 + 4 * 3 + 4) + c * 4 * 5 / 7
+        // u v w, the air twice (vec4), moved (the wind), ψ, rhs, residual, density (rgba8), the
+        // centred wind (rgba16f), multigrid levels.
+        c * (12 + 2 * 16 + 12 + 4 * 3 + 4 + 8) + c * 4 * 5 / 7
     }
 
     pub fn new(gpu: &Gpu, setup: &Setup) -> Atmosphere {
@@ -154,8 +160,10 @@ impl Atmosphere {
         let u = gpu.words("u", (nx + 1) * ny * nz);
         let v = gpu.words("v", nx * (ny + 1) * nz);
         let w = gpu.words("w", nx * ny * (nz + 1));
-        let air = gpu.words("air", 4 * cells);
-        let moved = gpu.words("moved", 4 * cells);
+        let air = ["air", "air'"].map(|name| gpu.words(name, 4 * cells));
+        let align = gpu.device.limits().min_storage_buffer_offset_alignment as u64;
+        let (sizes, offsets) = wind_layout(n, align);
+        let moved = gpu.words("moved", ((offsets[2] + sizes[2]) / 4) as usize);
         let psi = gpu.words("psi", cells);
         let rhs = gpu.words("rhs", cells);
         let ground = gpu.words("ground", 4 * nx * ny);
@@ -172,27 +180,48 @@ impl Atmosphere {
             texture_binding_view_dimension: None,
         });
         let density_view = density.create_view(&Default::default());
+        let centred = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("centred wind"),
+            size: wgpu::Extent3d { width: n[0], height: n[1], depth_or_array_layers: n[2] },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let centred_view = centred.create_view(&Default::default());
+        let trilinear = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("trilinear"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
 
         use Slot::*;
         let air_src = shaders::advect_air();
         let wind_src = shaders::advect_wind();
-        let micro_src = shaders::microphysics();
         let proj_src = shaders::project();
-        let advect_slots = [Uniform, Uniform, Read, Read, Read, Read, Read, ReadWrite];
         let k = Kernels {
-            advect_air: Kernel::new(gpu, &air_src, "advect_air", &advect_slots, W),
+            advect_air: Kernel::new(
+                gpu,
+                &air_src,
+                "advect_air",
+                &[Uniform, Uniform, Read, Skip, Skip, Skip, Read, ReadWrite, Sampled3d, Sampler, ReadWrite, Write3d(wgpu::TextureFormat::Rgba8Unorm), Read],
+                W,
+            ),
             rest_air: Kernel::new(gpu, &air_src, "rest_air", &[Uniform, Uniform, Skip, Skip, Skip, Skip, Skip, ReadWrite], W),
-            microphysics: Kernel::new(gpu, &micro_src, "microphysics", &[Uniform, Uniform, Read, Read, ReadWrite, ReadWrite, Write3d(wgpu::TextureFormat::Rgba8Unorm), Read], W),
-            advect: ["advect_u", "advect_v", "advect_w"].map(|e| Kernel::new(gpu, &wind_src, e, &advect_slots, W)),
+            advect: ["advect_u", "advect_v", "advect_w"].map(|e| Kernel::new(gpu, &wind_src, e, &[Uniform, Uniform, Read, Read, Read, Read, Read, ReadWrite, Sampled3d, Sampler], W)),
             divergence: Kernel::new(gpu, &proj_src, "divergence", &[Uniform, Uniform, Read, Skip, Read, Read, Read, Skip, Skip, Skip, ReadWrite], W),
-            project: Kernel::new(gpu, &proj_src, "project", &[Uniform, Uniform, Read, Read, Read, Read, Read, ReadWrite, ReadWrite, ReadWrite], W),
+            project: Kernel::new(gpu, &proj_src, "project", &[Uniform, Uniform, Read, Read, Read, Read, Read, ReadWrite, ReadWrite, ReadWrite, Skip, Write3d(wgpu::TextureFormat::Rgba16Float)], W),
             leftover: Kernel::new(gpu, &proj_src, "leftover", &[Uniform, Uniform, Read, Skip, Skip, Skip, Skip, ReadWrite, ReadWrite, ReadWrite, ReadWrite], W),
-            rest: Kernel::new(gpu, &proj_src, "rest", &[Uniform, Uniform, Read, Skip, Skip, Skip, Skip, ReadWrite, ReadWrite, ReadWrite], W),
+            rest: Kernel::new(gpu, &proj_src, "rest", &[Uniform, Uniform, Read, Skip, Skip, Skip, Skip, ReadWrite, ReadWrite, ReadWrite, Skip, Write3d(wgpu::TextureFormat::Rgba16Float)], W),
         };
 
-        let align = gpu.device.limits().min_storage_buffer_offset_alignment as u64;
-        let (sizes, offsets) = wind_layout(n, align);
-        assert!(offsets[2] + sizes[2] <= 16 * cells as u64, "the wind fits in `moved`");
         let slice = |a: usize| {
             wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &moved, offset: offsets[a], size: wgpu::BufferSize::new(sizes[a]) })
         };
@@ -203,15 +232,23 @@ impl Atmosphere {
         }
         let c3 = [&grid_buffer, &layers_buffer, &floors];
         let with = |extra| with(c3, extra);
+        let centred = || wgpu::BindingResource::TextureView(&centred_view);
+        let traced = || [centred(), wgpu::BindingResource::Sampler(&trilinear)];
+        // At parity p the air is read from air[p] and written into air[1 − p], where the wind's
+        // buoyancy finds it.
         let g = Groups {
-            advect_air: k.advect_air.bind(gpu, &with(vec![whole(&u), whole(&v), whole(&w), whole(&air), whole(&moved)])),
-            rest_air: k.rest_air.bind(gpu, &[whole(&grid_buffer), whole(&layers_buffer), whole(&air)]),
-            microphysics: k.microphysics.bind(gpu, &with(vec![whole(&moved), whole(&air), whole(&ground), wgpu::BindingResource::TextureView(&density_view), whole(&cover)])),
-            advect: [0, 1, 2].map(|a| k.advect[a].bind(gpu, &with(vec![whole(&u), whole(&v), whole(&w), whole(&air), slice(a)]))),
+            advect_air: [0, 1].map(|p| {
+                let density = wgpu::BindingResource::TextureView(&density_view);
+                k.advect_air.bind(gpu, &with([vec![whole(&air[p]), whole(&air[1 - p])], traced().into(), vec![whole(&ground), density, whole(&cover)]].concat()))
+            }),
+            rest_air: k.rest_air.bind(gpu, &[whole(&grid_buffer), whole(&layers_buffer), whole(&air[0])]),
+            advect: [0, 1].map(|p| {
+                [0, 1, 2].map(|a| k.advect[a].bind(gpu, &with([vec![whole(&u), whole(&v), whole(&w), whole(&air[1 - p]), slice(a)], traced().into()].concat())))
+            }),
             divergence: k.divergence.bind(gpu, &with(vec![slice(0), slice(1), slice(2), whole(&rhs)])),
-            project: k.project.bind(gpu, &with(vec![whole(&psi), slice(0), slice(1), slice(2), whole(&u), whole(&v), whole(&w)])),
+            project: k.project.bind(gpu, &with(vec![whole(&psi), slice(0), slice(1), slice(2), whole(&u), whole(&v), whole(&w), centred()])),
             leftover: k.leftover.bind(gpu, &with(vec![whole(&u), whole(&v), whole(&w), whole(&rhs)])),
-            rest: k.rest.bind(gpu, &with(vec![whole(&u), whole(&v), whole(&w)])),
+            rest: k.rest.bind(gpu, &with(vec![whole(&u), whole(&v), whole(&w), centred()])),
         };
 
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
@@ -228,6 +265,7 @@ impl Atmosphere {
             v,
             w,
             air,
+            parity: 0,
             moved,
             psi,
             rhs,
@@ -236,7 +274,7 @@ impl Atmosphere {
             density,
             density_view,
             pressure,
-            vcycles: 2,
+            vcycles: 1,
             k,
             g,
         };
@@ -260,6 +298,7 @@ impl Atmosphere {
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             self.k.rest.run(&mut pass, &self.g.rest, self.size_faces());
+            self.parity = 0;
             self.k.rest_air.run(&mut pass, &self.g.rest_air, self.n);
             self.step_with(&mut pass, 10);
         }
@@ -285,18 +324,24 @@ impl Atmosphere {
     fn step_with(&mut self, pass: &mut wgpu::ComputePass, vcycles: u32) {
         let k = &self.k;
         let g = &self.g;
-        k.advect_air.run(pass, &g.advect_air, self.n);
-        k.microphysics.run(pass, &g.microphysics, self.n);
+        let p = self.parity;
+        k.advect_air.run(pass, &g.advect_air[p], self.n);
         for a in 0..3 {
-            k.advect[a].run(pass, &g.advect[a], self.size_faces());
+            k.advect[a].run(pass, &g.advect[p][a], self.size_faces());
         }
         k.divergence.run(pass, &g.divergence, self.n);
         for _ in 0..vcycles {
             self.pressure.vcycle(pass);
         }
         k.project.run(pass, &g.project, self.size_faces());
+        self.parity = 1 - p;
         self.grid.time += self.grid.dt;
         self.grid.step += 1;
+    }
+
+    /// The current air: θl, qt, qr and T per cell.
+    pub fn air(&self) -> &wgpu::Buffer {
+        &self.air[self.parity]
     }
 
     /// Writes into `rhs` the mass each cell gains with the current wind (kg/m²/s per d²).
