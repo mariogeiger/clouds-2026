@@ -43,6 +43,12 @@ trees near the eye, and the clouds ray marched through the saturation excess the
 writes, with the sub-grid fluctuations no grid resolves, lit through their optical depth
 toward the sun with multiple-scattering octaves.
 
+The page (`web/`) fits the visitor's GPU. It times a frame's steps there, drawing nothing,
+and takes the largest grid whose steps fit 10 ms, a step costing as its cells; the device
+remembers it (200³ on an RTX 5080 today), and the Grid control or `?n=` chooses otherwise.
+It draws fewer pixels while frames come slower than 25 a second. On a touch screen, drag to
+turn, two fingers to move, pinch to zoom; on a small one, the controls fold away.
+
 ## Building
 
 ```sh

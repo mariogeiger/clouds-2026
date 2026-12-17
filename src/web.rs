@@ -1,11 +1,20 @@
 //! web: the page's handle on the world, through WebGPU on a canvas.
 //!
-//! web/main.js creates a [`Clouds`] on the page's canvas, calls [`Clouds::frame`] every
-//! animation frame, and forwards the pointer and the controls. Everything else is the App's.
+//! web/main.js creates a [`Clouds`] on the page's canvas, times its steps with
+//! [`Clouds::advance`] to choose the grid, calls [`Clouds::frame`] every animation frame, and
+//! forwards the pointer and the controls. Everything else is the App's.
 
 use crate::app::{App, Recipe, largest_edge};
 use crate::gpu::Gpu;
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use wasm_bindgen::prelude::*;
+
+thread_local! {
+    /// The resolve functions of the Promises [`Clouds::advance`] returned, oldest first: the
+    /// queue calls back once for each, in the order they were made.
+    static FINISHED: RefCell<VecDeque<js_sys::Function>> = const { RefCell::new(VecDeque::new()) };
+}
 
 #[wasm_bindgen]
 pub struct Clouds {
@@ -71,6 +80,23 @@ impl Clouds {
         self.gpu.queue.submit([encoder.finish()]);
         self.gpu.queue.present(frame);
         self.frames += 1;
+    }
+
+    /// Advances the world by `frames` frames' steps, drawing nothing. The Promise resolves once
+    /// the GPU has finished them, so that the page can time what a frame's steps cost here.
+    pub fn advance(&mut self, frames: u32) -> js_sys::Promise {
+        for _ in 0..frames {
+            let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+            self.app.advance(&self.gpu, &mut encoder);
+            self.gpu.queue.submit([encoder.finish()]);
+        }
+        let promise = js_sys::Promise::new(&mut |resolve, _| FINISHED.with(|f| f.borrow_mut().push_back(resolve)));
+        self.gpu.queue.on_submitted_work_done(|| {
+            if let Some(resolve) = FINISHED.with(|f| f.borrow_mut().pop_front()) {
+                let _ = resolve.call0(&JsValue::NULL);
+            }
+        });
+        promise
     }
 
     /// Drags of (dx, dy) in fractions of the canvas: turning about the target, or moving it.

@@ -6,11 +6,26 @@ const status = document.getElementById('status');
 const stats = document.getElementById('stats');
 const query = new URLSearchParams(location.search);
 
-// Draw at the screen's resolution, but not beyond about 3 million pixels.
+// What this device was found to carry, remembered for its next visits: the pixels drawn and,
+// unless the URL sets the grid, the grid's edge.
+const remembered = { pixels: 'clouds-2026 pixels', edge: 'clouds-2026 edge' };
+const PIXELS_MAX = 3.2e6, PIXELS_MIN = 0.25e6;
+let pixels = Math.min(PIXELS_MAX, Math.max(PIXELS_MIN, +localStorage.getItem(remembered.pixels) || PIXELS_MAX));
+
+// The grid's edge: the URL's, if it sets one (0: the most the GPU holds); else the one this
+// device was found to step fast enough; else, at first, 128 on a touch screen, a phone's or a
+// tablet's GPU, and the most the GPU holds elsewhere.
+const automatic = !query.has('n');
+function edge() {
+  if (!automatic) return +query.get('n');
+  return +localStorage.getItem(remembered.edge) || (matchMedia('(pointer: coarse)').matches ? 128 : 0);
+}
+
+// Draw at the screen's resolution, but not beyond `pixels`.
 function fit(clouds) {
   const dpr = window.devicePixelRatio || 1;
   let w = canvas.clientWidth * dpr, h = canvas.clientHeight * dpr;
-  const scale = Math.min(1, Math.sqrt(3.2e6 / (w * h)));
+  const scale = Math.min(1, Math.sqrt(pixels / (w * h)));
   w = Math.max(1, Math.round(w * scale));
   h = Math.max(1, Math.round(h * scale));
   if (canvas.width !== w || canvas.height !== h) {
@@ -54,6 +69,44 @@ function pointer(clouds) {
   }, { passive: false });
 }
 
+// Frames come at the display's rate while the GPU keeps up. While they come slower than 25 a
+// second, below the 30 a phone saving its battery allows, draw fewer pixels, down to
+// PIXELS_MIN; faster than 50, more again.
+function pace(fps) {
+  const drawn = canvas.width * canvas.height;
+  if (fps < 25 && drawn > PIXELS_MIN * 1.05) pixels = Math.max(PIXELS_MIN, drawn * 0.7);
+  else if (fps > 50 && pixels < PIXELS_MAX && drawn >= pixels * 0.95) pixels = Math.min(PIXELS_MAX, drawn * 1.25);
+  else return;
+  localStorage.setItem(remembered.pixels, Math.round(pixels));
+}
+
+// A frame's steps leave most of a 60 Hz frame to drawing: they get 10 ms.
+const STEP_BUDGET = 10;
+const EDGES = [300, 256, 200, 160, 128, 100, 80, 64];
+
+// What a frame's steps cost on this GPU (ms), timed with nothing drawn: the median of five
+// frames, after two that warm up.
+async function stepCost(clouds) {
+  await clouds.advance(2);
+  const times = [];
+  for (let i = 0; i < 5; i++) {
+    const start = performance.now();
+    await clouds.advance(1);
+    times.push(performance.now() - start);
+  }
+  return times.sort((a, b) => a - b)[2];
+}
+
+// The edge an automatic grid should have, from the cost of the built one's steps: the largest
+// whose steps fit STEP_BUDGET, a step costing as its cells, edge³. The built edge stays while
+// it costs at most a quarter beyond the budget, and the grid does not grow past what the GPU
+// holds: the built edge if it is smaller than the one asked for.
+function settle(asked, built, cost) {
+  const held = asked === 0 || asked > built ? built : Infinity;
+  const fits = EDGES.find(e => e <= held && cost * (e / built) ** 3 <= STEP_BUDGET) ?? EDGES.at(-1);
+  return fits < built && cost <= 1.25 * STEP_BUDGET ? built : fits;
+}
+
 function hours(h) {
   const m = Math.floor((h % 1) * 60);
   return `${Math.floor(h)}:${String(m).padStart(2, '0')}`;
@@ -83,9 +136,26 @@ function controls(clouds) {
   const reload = (key, value) => { query.set(key, value); location.search = query.toString(); };
   const windFrom = document.getElementById('wind-from'), grid = document.getElementById('grid');
   windFrom.value = String(s.wind_from);
-  grid.value = query.get('n') || '0';
+  grid.value = automatic ? '' : query.get('n');
   windFrom.addEventListener('change', () => reload('wind', windFrom.value));
-  grid.addEventListener('change', () => reload('n', grid.value));
+  grid.addEventListener('change', () => {
+    if (grid.value) return reload('n', grid.value);
+    localStorage.removeItem(remembered.edge);
+    query.delete('n');
+    location.search = query.toString();
+  });
+}
+
+// The panel folds to its button; it starts folded where the screen is small.
+function fold() {
+  const panel = document.getElementById('panel'), button = document.getElementById('fold');
+  const set = folded => {
+    panel.classList.toggle('folded', folded);
+    button.textContent = folded ? 'Controls' : 'Hide controls';
+    button.setAttribute('aria-expanded', String(!folded));
+  };
+  button.addEventListener('click', () => set(!panel.classList.contains('folded')));
+  set(matchMedia('(max-width: 700px), (max-height: 500px)').matches);
 }
 
 function report(clouds, rate) {
@@ -107,30 +177,52 @@ async function main() {
     status.textContent = 'clouds 2026 runs on WebGPU, which this browser does not offer. Chrome or Edge 113+, Safari 26+ or Firefox 141+ have it.';
     return;
   }
-  status.textContent = 'Building the Matterhorn and 27 million cells of air…';
+  status.textContent = 'Building the Matterhorn and the air above it…';
+  fold();
   await init();
   fit(null);
   let clouds;
   try {
-    clouds = await Clouds.create(canvas, +(query.get('n') || 0), +(query.get('wind') || 270));
+    clouds = await Clouds.create(canvas, edge(), +(query.get('wind') || 270));
   } catch (e) {
     status.textContent = `WebGPU failed: ${e.message || e}`;
     console.error(e);
     return;
   }
+  if (automatic) {
+    status.textContent = 'Timing the simulation on your GPU…';
+    const asked = edge(), built = JSON.parse(clouds.status()).edge;
+    const cost = await stepCost(clouds);
+    const wanted = settle(asked, built, cost);
+    console.info(`clouds 2026: a frame's steps on ${built}³ take ${cost.toFixed(1)} ms; ${wanted}³ fits ${STEP_BUDGET} ms`);
+    localStorage.setItem(remembered.edge, wanted);
+    // one rebuild at most in a row, lest timings that disagree make the page reload forever
+    if (wanted !== built && sessionStorage.getItem(remembered.edge) !== String(built)) {
+      sessionStorage.setItem(remembered.edge, String(wanted));
+      status.textContent = `Rebuilding for your GPU: ${wanted}³ cells…`;
+      location.reload();
+      return;
+    }
+    sessionStorage.removeItem(remembered.edge);
+  }
   status.remove();
   pointer(clouds);
   controls(clouds);
   window.addEventListener('resize', () => fit(clouds));
-  let last = performance.now(), steps = JSON.parse(clouds.status()).steps, rate = 0;
+  const start = performance.now();
+  let last = start, steps = JSON.parse(clouds.status()).steps, frames = 0, rate = 0;
   const tick = () => {
     fit(clouds);
     clouds.frame();
+    frames += 1;
     const now = performance.now();
-    if (now - last > 500) {
+    if (now - last > 1000) {
       const s = JSON.parse(clouds.status());
       rate = (s.steps - steps) / ((now - last) / 1000);
+      // the first 2 s compile and warm up; a hidden page draws no frames
+      if (now - start > 2000 && document.visibilityState === 'visible') pace(frames / ((now - last) / 1000));
       steps = s.steps;
+      frames = 0;
       last = now;
       report(clouds, rate);
     }

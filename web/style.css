@@ -27,8 +27,30 @@ canvas#view:active { cursor: grabbing; }
 #panel .views button { padding: 3px 2px; }
 #panel .links { margin: 6px 0 0; font-size: 12px; opacity: 0.8; }
 #panel a { color: #9cc4ff; }
+#panel #fold { display: block; margin: -4px 0 8px auto; }
+#panel.folded { width: auto; padding: 8px; }
+#panel.folded > :not(#fold) { display: none; }
+#panel.folded #fold { margin: 0; }
+#panel button, #panel select, #panel input { touch-action: manipulation; }
+/* A touch screen has no mouse: the help gives the gestures. */
+.touch { display: none; }
+@media (pointer: coarse) {
+  .mouse { display: none; }
+  .touch { display: inline; }
+}
+/* A phone: the title shrinks, the panel takes the width, or scrolls where the screen is low. */
 @media (max-width: 700px) {
+  #title { top: 10px; left: 12px; right: 12px; }
+  #title h1 { font-size: 24px; }
   #title p:not(#stats) { display: none; }
+  #stats { font-size: 12px; }
   #panel { left: 10px; right: 10px; width: auto; bottom: 10px; }
+  #panel.folded { left: auto; }
+}
+#panel { max-height: calc(100% - 32px); overflow-y: auto; box-sizing: border-box; }
+@media (max-height: 500px) {
+  #title p:not(#stats) { display: none; }
+  #panel { bottom: 8px; top: 8px; max-height: none; }
+  #panel.folded { top: auto; }
 }
 #panel .links small { display: block; margin-top: 4px; font-size: 10px; line-height: 1.3; }

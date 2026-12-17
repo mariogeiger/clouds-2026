@@ -17,6 +17,7 @@
   <p id="stats"></p>
 </header>
 <aside id="panel">
+  <button id="fold" type="button" aria-expanded="true">Hide controls</button>
   <label>Time of day <output id="clock-out"></output><input id="clock" type="range" min="4" max="21" step="0.05" value="10.5"></label>
   <label>Humidity <output id="humidity-out"></output><input id="humidity" type="range" min="0.3" max="1" step="0.01" value="0.55"></label>
   <label>Wind at 2000 m <output id="wind-out"></output><input id="wind" type="range" min="0" max="30" step="0.5" value="12"></label>
@@ -32,7 +33,7 @@
       <select id="wind-from"><option value="270">west</option><option value="225">south-west</option><option value="180">south</option><option value="315">north-west</option><option value="0">north</option><option value="90">east</option></select>
     </label>
     <label>Grid
-      <select id="grid"><option value="0">most your GPU holds</option><option value="300">300³ (27 M cells)</option><option value="200">200³ (8 M cells)</option><option value="150">150³ (3.4 M cells)</option><option value="30">30³, as in 2013</option></select>
+      <select id="grid"><option value="">for your GPU</option><option value="0">most your GPU holds</option><option value="300">300³ (27 M cells)</option><option value="200">200³ (8 M cells)</option><option value="150">150³ (3.4 M cells)</option><option value="100">100³ (1 M cells)</option><option value="30">30³, as in 2013</option></select>
     </label>
   </div>
   <div class="row views">
@@ -43,7 +44,7 @@
     <button type="button" data-view="above">Above</button>
     <button type="button" data-view="forest">Forest</button>
   </div>
-  <p class="links">Drag to turn, right-drag to move, wheel to zoom.<br>
+  <p class="links"><span class="mouse">Drag to turn, right-drag to move, wheel to zoom.</span><span class="touch">Drag to turn, two fingers to move, pinch to zoom.</span><br>
   <a href="https://clouds-2013.geiger.ink/">The 2013 original</a> · <a href="https://github.com/mariogeiger/clouds-2026">Source</a><br>
   <small>Terrain: Copernicus DEM GLO-30 © DLR e.V. 2010–2014, © Airbus Defence and Space GmbH 2014–2018, provided under COPERNICUS by the European Union and ESA.</small></p>
 </aside>
