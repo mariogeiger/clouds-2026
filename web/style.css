@@ -31,3 +31,4 @@ canvas#view:active { cursor: grabbing; }
   #title p:not(#stats) { display: none; }
   #panel { left: 10px; right: 10px; width: auto; bottom: 10px; }
 }
+#panel .links small { display: block; margin-top: 4px; font-size: 10px; line-height: 1.3; }

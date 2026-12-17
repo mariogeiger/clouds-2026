@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# publish: builds the web version and puts it online as clouds-2026.geiger.ink.
+# Caddy serves geiger's sites/clouds-2026/ (its block is in ~/git/geiger-server/Caddyfile).
+# Run as mario.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+"$here/build"
+rsync -a --delete --chmod=D755,F644 "$here/target/web/" geiger@localhost:sites/clouds-2026/
+echo "published to https://clouds-2026.geiger.ink/"
