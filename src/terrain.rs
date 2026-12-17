@@ -1,12 +1,14 @@
 //! terrain: the Matterhorn's elevation model, turned so the wind blows along the box's x.
 //!
 //! data/matterhorn.dem (made by tools/dem.py from Copernicus GLO-30) is a 25 km square of
-//! heights around the summit on an azimuthal equidistant grid, east and north in metres. The
+//! heights around the summit on an azimuthal equidistant grid, east and north in metres;
+//! data/alps.dem the same at 150 m over 150 km, for the land drawn beyond. The
 //! simulation box is a square of side L placed so the wind enters through its west face (x = 0)
 //! whatever the direction it blows from: the box is the map turned about the summit, which sits
 //! at 40 % of the way downwind and midway across, leaving the lee room for its clouds.
 
 pub static MATTERHORN: &[u8] = include_bytes!("../data/matterhorn.dem");
+pub static ALPS: &[u8] = include_bytes!("../data/alps.dem");
 
 pub struct Dem {
     n: usize,
@@ -21,8 +23,10 @@ impl Dem {
         let n = word(4) as usize;
         let spacing = f32::from_bits(word(8)) as f64;
         let heights = bytes[20..20 + 2 * n * n]
-            .chunks_exact(2)
-            .map(|b| u16::from_le_bytes([b[0], b[1]]) as f32 / 10.0)
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&b| u16::from_le_bytes(b) as f32 / 10.0)
             .collect();
         Dem { n, spacing, heights }
     }
@@ -75,23 +79,65 @@ impl Placement {
     }
 }
 
-/// The terrain of a box, at the resolution the air sees and the one the eye sees.
+/// Heights for drawing, on a square grid aligned with the box: `n` × `n` samples `spacing`
+/// apart, the first at `origin` (box coordinates, m).
+pub struct Heightmap {
+    pub heights: Vec<f32>,
+    pub n: usize,
+    pub origin: [f64; 2],
+    pub spacing: f64,
+}
+
+impl Heightmap {
+    /// `dem` resampled on `n` × `n` samples across `side` metres centred on box point `centre`.
+    pub fn new(dem: &Dem, placement: &Placement, centre: [f64; 2], side: f64, n: usize) -> Heightmap {
+        let spacing = side / (n - 1) as f64;
+        let origin = [centre[0] - 0.5 * side, centre[1] - 0.5 * side];
+        let mut heights = vec![0.0f32; n * n];
+        for j in 0..n {
+            for i in 0..n {
+                let [e, north] = placement.map(origin[0] + i as f64 * spacing, origin[1] + j as f64 * spacing);
+                heights[j * n + i] = dem.height(e, north) as f32;
+            }
+        }
+        Heightmap { heights, n, origin, spacing }
+    }
+
+    pub fn covers(&self, x: f64, y: f64) -> bool {
+        let side = (self.n - 1) as f64 * self.spacing;
+        (0.0..=side).contains(&(x - self.origin[0])) && (0.0..=side).contains(&(y - self.origin[1]))
+    }
+
+    /// Height (m) at box point (x, y), bilinear, clamped to the grid.
+    pub fn height(&self, x: f64, y: f64) -> f64 {
+        let top = (self.n - 1) as f64;
+        let gx = ((x - self.origin[0]) / self.spacing).clamp(0.0, top);
+        let gy = ((y - self.origin[1]) / self.spacing).clamp(0.0, top);
+        let (i, j) = ((gx as usize).min(self.n - 2), (gy as usize).min(self.n - 2));
+        let (fx, fy) = (gx - i as f64, gy - j as f64);
+        let h = |i: usize, j: usize| self.heights[j * self.n + i] as f64;
+        (1.0 - fy) * ((1.0 - fx) * h(i, j) + fx * h(i + 1, j)) + fy * ((1.0 - fx) * h(i, j + 1) + fx * h(i + 1, j + 1))
+    }
+}
+
+/// The terrain of a box, at the resolution the air sees and the ones the eye sees.
 pub struct Terrain {
     /// Columns of the simulation: nx × ny mean heights (m), row-major in y.
     pub columns: Vec<f32>,
     /// Altitude of the box floor (m), a whole number of cells below the lowest column.
     pub z0: f64,
-    /// Heights (m) on a finer (n+1)² vertex grid spanning the box, for drawing.
-    pub mesh: Vec<f32>,
-    pub mesh_n: usize,
+    /// The mountains around the box, 25 km across at 25 m.
+    pub near: Heightmap,
+    /// The Alps beyond, 150 km across at 150 m.
+    pub far: Heightmap,
 }
 
 impl Terrain {
-    /// The terrain of `placement` for an nx × ny grid of cells of edge d, and a drawing grid
-    /// of `mesh_n` × `mesh_n` quads.
-    pub fn new(dem: &Dem, placement: &Placement, nx: usize, ny: usize, d: f64, mesh_n: usize) -> Terrain {
+    /// The terrain of `placement` for an nx × ny grid of cells of edge d, from the elevation
+    /// models `near` (the Matterhorn's) and `far` (the Alps').
+    pub fn new(near: &Dem, far: &Dem, placement: &Placement, nx: usize, ny: usize, d: f64) -> Terrain {
         let corner = placement.map(placement.side, 0.5 * placement.side);
-        assert!(corner[0].hypot(corner[1]) < dem.reach() * 1.5, "the box leaves the DEM");
+        assert!(corner[0].hypot(corner[1]) < near.reach() * 1.5, "the box leaves the DEM");
         // Each column is the mean of s × s samples within it, s enough to see every DEM sample.
         let s = ((d / 12.5).ceil() as usize).max(1);
         let mut columns = vec![0.0f32; nx * ny];
@@ -103,7 +149,7 @@ impl Terrain {
                         let x = (i as f64 + (a as f64 + 0.5) / s as f64) * d;
                         let y = (j as f64 + (b as f64 + 0.5) / s as f64) * d;
                         let [e, n] = placement.map(x, y);
-                        sum += dem.height(e, n);
+                        sum += near.height(e, n);
                     }
                 }
                 columns[j * nx + i] = (sum / (s * s) as f64) as f32;
@@ -111,16 +157,18 @@ impl Terrain {
         }
         let lowest = columns.iter().cloned().fold(f32::INFINITY, f32::min) as f64;
         let z0 = (lowest / d).floor() * d;
-        let mut mesh = vec![0.0f32; (mesh_n + 1) * (mesh_n + 1)];
-        for j in 0..=mesh_n {
-            for i in 0..=mesh_n {
-                let x = i as f64 / mesh_n as f64 * nx as f64 * d;
-                let y = j as f64 / mesh_n as f64 * ny as f64 * d;
-                let [e, n] = placement.map(x, y);
-                mesh[j * (mesh_n + 1) + i] = dem.height(e, n) as f32;
-            }
+        let centre = [0.5 * nx as f64 * d, 0.5 * ny as f64 * d];
+        Terrain {
+            columns,
+            z0,
+            near: Heightmap::new(near, placement, centre, 25000.0, 1001),
+            far: Heightmap::new(far, placement, centre, 150000.0, 1001),
         }
-        Terrain { columns, z0, mesh, mesh_n }
+    }
+
+    /// Height (m) of the ground drawn at box point (x, y).
+    pub fn height(&self, x: f64, y: f64) -> f64 {
+        if self.near.covers(x, y) { self.near.height(x, y) } else { self.far.height(x, y) }
     }
 
     /// How many cells of each column are rock: the cells whose centre lies under its height,

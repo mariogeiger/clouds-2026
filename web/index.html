@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>clouds 2026</title>
+<meta name="description" content="Wind, clouds, rain and snow over the Matterhorn, and a forest that lives by them: 27 million cells of moist air and a million stands of trees simulated on your GPU. The 2026 version of an EPFL student project of 2013.">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="main.js"></script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="status">Loading…</div>
+<header id="title">
+  <h1>clouds <span>2026</span></h1>
+  <p>Wind over the Matterhorn lifts moist air; it cools, condenses into clouds, rains and snows on a forest that grows, seeds and dies by the weather, and breathes moisture back into the air. All simulated as it happens on your GPU.</p>
+  <p id="stats"></p>
+</header>
+<aside id="panel">
+  <label>Time of day <output id="clock-out"></output><input id="clock" type="range" min="4" max="21" step="0.05" value="10.5"></label>
+  <label>Humidity <output id="humidity-out"></output><input id="humidity" type="range" min="0.3" max="1" step="0.01" value="0.55"></label>
+  <label>Wind at 2000 m <output id="wind-out"></output><input id="wind" type="range" min="0" max="30" step="0.5" value="12"></label>
+  <label>Warmth <output id="temperature-out"></output><input id="temperature" type="range" min="5" max="30" step="0.5" value="17.85"></label>
+  <div class="row">
+    <label>Speed
+      <select id="speed"><option value="0">paused</option><option value="1" selected>1 step / frame</option><option value="2">2 steps / frame</option><option value="4">4 steps / frame</option></select>
+    </label>
+    <button id="restart" type="button">Restart</button>
+  </div>
+  <div class="row">
+    <label>Wind from
+      <select id="wind-from"><option value="270">west</option><option value="225">south-west</option><option value="180">south</option><option value="315">north-west</option><option value="0">north</option><option value="90">east</option></select>
+    </label>
+    <label>Grid
+      <select id="grid"><option value="0">most your GPU holds</option><option value="300">300³ (27 M cells)</option><option value="200">200³ (8 M cells)</option><option value="150">150³ (3.4 M cells)</option><option value="30">30³, as in 2013</option></select>
+    </label>
+  </div>
+  <div class="row views">
+    <button type="button" data-view="aerial">Aerial</button>
+    <button type="button" data-view="zermatt">Zermatt</button>
+    <button type="button" data-view="cervinia">Cervinia</button>
+    <button type="button" data-view="lee">Lee</button>
+    <button type="button" data-view="above">Above</button>
+    <button type="button" data-view="forest">Forest</button>
+  </div>
+  <p class="links">Drag to turn, right-drag to move, wheel to zoom.<br>
+  <a href="https://clouds-2013.geiger.ink/">The 2013 original</a> · <a href="https://github.com/mariogeiger/clouds-2026">Source</a></p>
+</aside>
+</body>
+</html>

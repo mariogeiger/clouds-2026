@@ -1,0 +1,33 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1220; color: #e8edf5;
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+canvas#view:active { cursor: grabbing; }
+#status { position: fixed; inset: 0; display: grid; place-items: center; font-size: 18px; color: #cdd6e4;
+  background: #0b1220; text-align: center; padding: 2em; z-index: 3; }
+#title { position: fixed; top: 16px; left: 18px; max-width: 30em; z-index: 1; pointer-events: none;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55); }
+#title h1 { margin: 0; font-size: 30px; font-weight: 650; letter-spacing: 0.01em; }
+#title h1 span { font-weight: 300; opacity: 0.85; }
+#title p { margin: 4px 0; opacity: 0.92; }
+#stats { font-variant-numeric: tabular-nums; font-size: 13px; opacity: 0.85; }
+#panel { position: fixed; right: 16px; bottom: 16px; width: 290px; z-index: 2; padding: 12px 14px;
+  background: rgba(12, 20, 34, 0.72); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px;
+  backdrop-filter: blur(6px); }
+#panel label { display: block; margin: 0 0 8px; font-size: 13px; }
+#panel output { float: right; font-variant-numeric: tabular-nums; opacity: 0.85; }
+#panel input[type=range] { display: block; width: 100%; margin: 3px 0 0; accent-color: #9cc4ff; }
+#panel select, #panel button { font: inherit; font-size: 12.5px; color: #e8edf5; background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 6px; padding: 3px 7px; }
+#panel button { cursor: pointer; }
+#panel button:hover, #panel select:hover { background: rgba(255, 255, 255, 0.16); }
+#panel .row { display: flex; gap: 8px; align-items: flex-end; margin: 0 0 8px; flex-wrap: wrap; }
+#panel .row label { margin: 0; flex: 1; }
+#panel .row label select { display: block; width: 100%; margin-top: 3px; }
+#panel .views { display: grid; grid-template-columns: repeat(3, 1fr); }
+#panel .views button { padding: 3px 2px; }
+#panel .links { margin: 6px 0 0; font-size: 12px; opacity: 0.8; }
+#panel a { color: #9cc4ff; }
+@media (max-width: 700px) {
+  #title p:not(#stats) { display: none; }
+  #panel { left: 10px; right: 10px; width: auto; bottom: 10px; }
+}

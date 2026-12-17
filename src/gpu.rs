@@ -2,9 +2,9 @@
 //!
 //! Every compute kernel of clouds has a single bind group, group 0, whose bindings are numbered
 //! from 0 in the order its [`Slot`]s are listed; a [`Slot::Skip`] leaves its number out of the
-//! kernel, for bindings its source declares but its entry point does not use. A kernel is built from WGSL sources concatenated
-//! in order (WGSL has no includes) and dispatched over a grid of invocations, rounded up to its
-//! workgroup size.
+//! kernel, for bindings its source declares but its entry point does not use. A kernel is
+//! built from WGSL sources concatenated in order (WGSL has no includes) and dispatched over a
+//! grid of invocations, rounded up to its workgroup size.
 
 use wgpu::util::DeviceExt;
 
@@ -99,8 +99,9 @@ pub enum Slot {
     Write3d(wgpu::TextureFormat),
     /// A 2D storage texture the kernel writes.
     Write2d(wgpu::TextureFormat),
-    /// A filterable float 3D texture it samples, and
+    /// A float 3D texture it samples (filterable), a 2D one it samples or loads.
     Sampled3d,
+    Texture2d { filterable: bool },
     /// A filtering sampler.
     Sampler,
     /// No binding at this number.
@@ -135,6 +136,11 @@ impl Slot {
             Slot::Sampled3d => wgpu::BindingType::Texture {
                 sample_type: wgpu::TextureSampleType::Float { filterable: true },
                 view_dimension: wgpu::TextureViewDimension::D3,
+                multisampled: false,
+            },
+            Slot::Texture2d { filterable } => wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable },
+                view_dimension: wgpu::TextureViewDimension::D2,
                 multisampled: false,
             },
             Slot::Sampler => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),

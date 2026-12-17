@@ -6,7 +6,7 @@
 //!
 //! 1. advect_air: θl, qt, qr carried semi-Lagrangian by the wind, qr also falling;
 //! 2. microphysics: condensation by saturation adjustment, Kessler rain, evaporation, the
-//!    ground's heat and the precipitation that reaches it;
+//!    ground's heat, the forest's breath and the precipitation that reaches the ground;
 //! 3. advect_u, advect_v, advect_w: the wind carried by itself, buoyancy, drag, sponges;
 //! 4. divergence, V-cycles of the pressure multigrid, project: the wind made to conserve mass
 //!    in the anelastic sense, ∇·(ρ0 u) = 0.
@@ -99,6 +99,8 @@ pub struct Atmosphere {
     pub rhs: wgpu::Buffer,
     /// Per column: rain and snow fallen (mm), precipitation now (mm/h), air temperature (K).
     pub ground: wgpu::Buffer,
+    /// Per column: the share of the ground under the forest's crowns, which the forest writes.
+    pub cover: wgpu::Buffer,
     /// Cloud, precipitation and liquid share, for the renderer (see microphysics.wgsl).
     pub density: wgpu::Texture,
     pub density_view: wgpu::TextureView,
@@ -157,6 +159,7 @@ impl Atmosphere {
         let psi = gpu.words("psi", cells);
         let rhs = gpu.words("rhs", cells);
         let ground = gpu.words("ground", 4 * nx * ny);
+        let cover = gpu.words("cover", nx * ny);
         let density = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("density"),
             size: wgpu::Extent3d { width: n[0], height: n[1], depth_or_array_layers: n[2] },
@@ -179,7 +182,7 @@ impl Atmosphere {
         let k = Kernels {
             advect_air: Kernel::new(gpu, &air_src, "advect_air", &advect_slots, W),
             rest_air: Kernel::new(gpu, &air_src, "rest_air", &[Uniform, Uniform, Skip, Skip, Skip, Skip, Skip, ReadWrite], W),
-            microphysics: Kernel::new(gpu, &micro_src, "microphysics", &[Uniform, Uniform, Read, Read, ReadWrite, ReadWrite, Write3d(wgpu::TextureFormat::Rgba8Unorm)], W),
+            microphysics: Kernel::new(gpu, &micro_src, "microphysics", &[Uniform, Uniform, Read, Read, ReadWrite, ReadWrite, Write3d(wgpu::TextureFormat::Rgba8Unorm), Read], W),
             advect: ["advect_u", "advect_v", "advect_w"].map(|e| Kernel::new(gpu, &wind_src, e, &advect_slots, W)),
             divergence: Kernel::new(gpu, &proj_src, "divergence", &[Uniform, Uniform, Read, Skip, Read, Read, Read, Skip, Skip, Skip, ReadWrite], W),
             project: Kernel::new(gpu, &proj_src, "project", &[Uniform, Uniform, Read, Read, Read, Read, Read, ReadWrite, ReadWrite, ReadWrite], W),
@@ -203,7 +206,7 @@ impl Atmosphere {
         let g = Groups {
             advect_air: k.advect_air.bind(gpu, &with(vec![whole(&u), whole(&v), whole(&w), whole(&air), whole(&moved)])),
             rest_air: k.rest_air.bind(gpu, &[whole(&grid_buffer), whole(&layers_buffer), whole(&air)]),
-            microphysics: k.microphysics.bind(gpu, &with(vec![whole(&moved), whole(&air), whole(&ground), wgpu::BindingResource::TextureView(&density_view)])),
+            microphysics: k.microphysics.bind(gpu, &with(vec![whole(&moved), whole(&air), whole(&ground), wgpu::BindingResource::TextureView(&density_view), whole(&cover)])),
             advect: [0, 1, 2].map(|a| k.advect[a].bind(gpu, &with(vec![whole(&u), whole(&v), whole(&w), whole(&air), slice(a)]))),
             divergence: k.divergence.bind(gpu, &with(vec![slice(0), slice(1), slice(2), whole(&rhs)])),
             project: k.project.bind(gpu, &with(vec![whole(&psi), slice(0), slice(1), slice(2), whole(&u), whole(&v), whole(&w)])),
@@ -229,6 +232,7 @@ impl Atmosphere {
             psi,
             rhs,
             ground,
+            cover,
             density,
             density_view,
             pressure,

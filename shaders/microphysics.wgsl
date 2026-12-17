@@ -4,18 +4,16 @@
 // precipitation by Kessler's (1969) autoconversion and collection, and precipitation in
 // subsaturated air evaporates at the rate of Klemp & Wilhelmson (1978), its latent heat taken
 // from the air. In the lowest air of each column the sun's warming of the ground enters as a
-// sensible heat flux, and the precipitation leaving through the ground is tallied, rain apart
-// from snow. Rock cells copy the air above them, so interpolation near the ground sees air.
-// The kernel also writes what the renderer draws: cloud, precipitation and the liquid share
-// of the condensate, square-root coded in an rgba8unorm 3D texture.
+// heat flux, sensible over bare ground, latent in part where the forest transpires, and the
+// precipitation leaving through the ground is tallied, rain apart from snow. Rock cells copy the air above them, so interpolation near the ground sees air.
+// The kernel also writes what the renderer draws: saturation excess, precipitation and
+// temperature, coded in an rgba8unorm 3D texture as coding.wgsl says.
 
 @group(0) @binding(3) var<storage, read> moved: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read_write> air: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read_write> ground: array<vec4<f32>>;
 @group(0) @binding(6) var density: texture_storage_3d<rgba8unorm, write>;
-
-const QC_MAX: f32 = 3e-3;  // cloud condensate coded as 1 in the density texture (kg/kg)
-const QR_MAX: f32 = 3e-3;  // precipitation coded as 1
+@group(0) @binding(7) var<storage, read> cover: array<f32>;
 
 @compute @workgroup_size(16, 4, 4)
 fn microphysics(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -25,7 +23,7 @@ fn microphysics(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.z < floor) {
         let above = moved[at(id.x, id.y, floor)];
         air[c] = vec4<f32>(above.x, above.y, 0.0, above.w);
-        textureStore(density, id, vec4<f32>(0.0));
+        textureStore(density, id, vec4<f32>(code_excess(-QC_MAX), 0.0, code_temperature(above.w), 1.0));
         return;
     }
     let l = layers[id.z];
@@ -56,9 +54,15 @@ fn microphysics(@builtin(global_invocation_id) id: vec3<u32>) {
 
     if (id.z == floor) {
         let col = id.y * grid.n.x + id.x;
-        // Sensible heat from the sunlit ground, spread over the cell: dθ = H dt / (ρ cp d Π).
+        // The sun's heat at the ground, spread over the cell: sensible, dθ = H dt / (ρ cp d Π),
+        // and, where crowns cover a share f of the ground, part latent: trees transpire,
+        // dqt = E dt / (ρ d), the air gaining their water vapour as the ground's heat leaves it.
         let sun = max(grid.sun.z, 0.0);
-        thl += grid.heat * sun * grid.dt / (l.rho * CP * grid.d * l.exner);
+        let f = cover[col];
+        let sensible = grid.heat * sun * (1.0 - 0.4 * f);
+        let latent = grid.heat * sun * 0.8 * f;
+        thl += sensible * grid.dt / (l.rho * CP * grid.d * l.exner);
+        qt += latent / LV * grid.dt / (l.rho * grid.d);
         // Precipitation through the ground this step (kg/m², i.e. mm of water).
         let fallen = l.rho * qr * fall_speed(qr, l.rho, layers[0].rho, m.t) * grid.dt;
         let r = rain_fraction(m.t);
@@ -70,6 +74,5 @@ fn microphysics(@builtin(global_invocation_id) id: vec3<u32>) {
         ground[col] = g;
     }
     air[c] = vec4<f32>(thl, qt, qr, m.t);
-    let qc = m.qc - grow;
-    textureStore(density, id, vec4<f32>(sqrt(qc / QC_MAX), sqrt(qr / QR_MAX), liquid_fraction(m.t), 1.0));
+    textureStore(density, id, vec4<f32>(code_excess(qt - m.qs), sqrt(qr / QR_MAX), code_temperature(m.t), 1.0));
 }

@@ -5,10 +5,15 @@
 //! WebGPU: an anelastic moist atmosphere on a staggered grid over real terrain, clouds ray
 //! marched through it, a forest grown by its weather.
 
+pub mod app;
 pub mod atmosphere;
+pub mod forest;
 pub mod gpu;
 pub mod pressure;
+pub mod render;
 pub mod shaders;
 pub mod sounding;
 pub mod terrain;
 pub mod thermo;
+#[cfg(target_arch = "wasm32")]
+pub mod web;

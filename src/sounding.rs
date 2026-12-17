@@ -35,11 +35,11 @@ impl Default for Sounding {
     fn default() -> Self {
         Sounding {
             theta_sea: 291.0,
-            n_troposphere: 0.0105,
+            n_troposphere: 0.0115,
             tropopause: 11000.0,
             n_stratosphere: 0.02,
-            humidity: 0.88,
-            moist_top: 6000.0,
+            humidity: 0.55,
+            moist_top: 3000.0,
             wind: 12.0,
             shear: 0.0012,
         }

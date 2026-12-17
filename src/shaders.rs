@@ -33,8 +33,10 @@ pub fn advect_wind() -> String {
     advect(include_str!("../shaders/advect_wind.wgsl"))
 }
 
+const CODING: &str = include_str!("../shaders/coding.wgsl");
+
 pub fn microphysics() -> String {
-    [COMMON, THERMO, include_str!("../shaders/microphysics.wgsl")].concat()
+    [COMMON, THERMO, CODING, include_str!("../shaders/microphysics.wgsl")].concat()
 }
 
 pub fn project() -> String {
@@ -51,16 +53,79 @@ pub fn coarsen(fine: bool) -> String {
     [pressure(fine).as_str(), include_str!("../shaders/coarsen.wgsl")].concat()
 }
 
+const SPECIES: &str = include_str!("../shaders/species.wgsl");
+
+pub fn ecology() -> String {
+    [COMMON, SPECIES, include_str!("../shaders/ecology.wgsl")].concat()
+}
+
+const FRAME: &str = include_str!("../shaders/frame.wgsl");
+const SCENE: &str = include_str!("../shaders/scene.wgsl");
+const LOOKUPS: &str = include_str!("../shaders/lookups.wgsl");
+
+/// A drawing pass: the frame, the scene's bindings and lookups, then `tail`.
+fn drawing(tail: &str) -> String {
+    [FRAME, CODING, SPECIES, SCENE, LOOKUPS, tail].concat()
+}
+
+pub fn sky_compute() -> String {
+    [FRAME, include_str!("../shaders/sky.wgsl"), include_str!("../shaders/sky_compute.wgsl")].concat()
+}
+
+pub fn sky_draw() -> String {
+    drawing(include_str!("../shaders/sky_draw.wgsl"))
+}
+
+pub fn light() -> String {
+    [FRAME, CODING, LOOKUPS, include_str!("../shaders/light.wgsl")].concat()
+}
+
+const CANOPY: &str = include_str!("../shaders/canopy.wgsl");
+
+pub fn terrain() -> String {
+    drawing(&[CANOPY, include_str!("../shaders/terrain.wgsl")].concat())
+}
+
+pub fn trees() -> String {
+    drawing(&[CANOPY, include_str!("../shaders/trees.wgsl")].concat())
+}
+
+pub fn trees_cull() -> String {
+    [FRAME, CODING, SPECIES, LOOKUPS, CANOPY, include_str!("../shaders/trees_cull.wgsl")].concat()
+}
+
+pub fn clouds() -> String {
+    drawing(include_str!("../shaders/clouds.wgsl"))
+}
+
+pub fn noise() -> String {
+    include_str!("../shaders/noise.wgsl").to_string()
+}
+
+pub fn tonemap() -> String {
+    [FRAME, include_str!("../shaders/tonemap.wgsl")].concat()
+}
+
 pub fn all() -> Vec<(&'static str, String)> {
     vec![
         ("advect_air", advect_air()),
         ("advect_wind", advect_wind()),
         ("microphysics", microphysics()),
         ("project", project()),
+        ("ecology", ecology()),
         ("pressure fine", pressure(true)),
         ("pressure coarse", pressure(false)),
         ("coarsen fine", coarsen(true)),
         ("coarsen coarse", coarsen(false)),
+        ("sky compute", sky_compute()),
+        ("sky draw", sky_draw()),
+        ("light", light()),
+        ("terrain", terrain()),
+        ("clouds", clouds()),
+        ("trees", trees()),
+        ("trees cull", trees_cull()),
+        ("noise", noise()),
+        ("tonemap", tonemap()),
     ]
 }
 

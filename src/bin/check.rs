@@ -8,7 +8,7 @@
 use clouds::atmosphere::{Atmosphere, Setup};
 use clouds::gpu::Gpu;
 use clouds::sounding::Sounding;
-use clouds::terrain::{Dem, MATTERHORN, Placement, Terrain};
+use clouds::terrain::{ALPS, Dem, MATTERHORN, Placement, Terrain};
 use clouds::thermo;
 use std::time::Instant;
 
@@ -20,8 +20,7 @@ fn read(gpu: &Gpu, buffer: &wgpu::Buffer) -> Vec<f32> {
     let slice = staging.slice(..);
     slice.map_async(wgpu::MapMode::Read, |r| r.unwrap());
     gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    let data = bytemuck::cast_slice(&slice.get_mapped_range().unwrap()).to_vec();
-    data
+    bytemuck::cast_slice(&slice.get_mapped_range().unwrap()).to_vec()
 }
 
 fn norm(x: &[f32]) -> f64 {
@@ -38,13 +37,16 @@ fn main() {
     let gpu = pollster::block_on(Gpu::new(&instance, None)).unwrap();
     println!("{:?}", gpu.adapter.get_info().name);
 
-    let dem = Dem::parse(MATTERHORN);
     let placement = Placement { side, wind_from: 270.0 };
     let n = [edge, edge, edge];
-    let terrain = Terrain::new(&dem, &placement, edge as usize, edge as usize, d, 100);
+    let terrain = Terrain::new(&Dem::parse(MATTERHORN), &Dem::parse(ALPS), &placement, edge as usize, edge as usize, d);
     let flat = std::env::var("FLAT").is_ok();
     let floors = if flat { vec![0; (edge * edge) as usize] } else { terrain.floors(edge as usize, d) };
-    let setup = Setup { n, d, dt: d / 25.0, z0: terrain.z0, floors, sounding: Sounding::default() };
+    let mut sounding = Sounding::default();
+    if let Ok(h) = std::env::var("HUMIDITY") {
+        sounding.humidity = h.parse().unwrap();
+    }
+    let setup = Setup { n, d, dt: d / 25.0, z0: terrain.z0, floors, sounding };
     println!("{edge}³ cells of {d} m, floor at {} m, dt {} s", setup.z0, setup.dt);
     let t = Instant::now();
     let mut atm = Atmosphere::new(&gpu, &setup);
@@ -109,6 +111,11 @@ fn main() {
             }
         }
         let wmax = w.iter().fold(0.0f32, |m, &a| m.max(a.abs()));
+        let qrmax = air.chunks(4).fold(0.0f32, |m, a| m.max(a[2]));
+        let ground = read(&gpu, &atm.ground);
+        let pmax = ground.chunks(4).fold(0.0f32, |m, g| m.max(g[2]));
+        let pmean = ground.chunks(4).map(|g| g[2] as f64).sum::<f64>() / (ground.len() / 4) as f64;
+        print!("qr ≤ {:.1} g/kg, precipitation ≤ {:.0} mm/h (mean {:.1}); ", qrmax * 1000.0, pmax, pmean);
         println!(
             "t = {:6.0} s: mass left {:.1e} of ρU, cloud {:.2e} t in {} cells, precipitation {:.2e} t, |w| ≤ {:.1} m/s",
             atm.grid.time, max_left, cloud / 1000.0, cloudy, rain / 1000.0, wmax

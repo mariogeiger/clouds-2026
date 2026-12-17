@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# build: compiles clouds 2026 for the web into target/web, a static site.
+# Needs the wasm32-unknown-unknown target; installs the wasm-bindgen CLI that matches
+# Cargo.lock into target/tools if it is not there, and runs wasm-opt if it is on PATH.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$here"
+cargo build --release --target wasm32-unknown-unknown --lib
+version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+bindgen=target/tools/bin/wasm-bindgen
+if [ ! -x "$bindgen" ] || [ "$("$bindgen" --version)" != "wasm-bindgen $version" ]; then
+	cargo install --root target/tools wasm-bindgen-cli --version "$version" --locked
+fi
+rm -rf target/web
+"$bindgen" --target web --no-typescript --out-dir target/web --out-name clouds target/wasm32-unknown-unknown/release/clouds.wasm
+if command -v wasm-opt >/dev/null; then
+	wasm-opt -O3 --enable-bulk-memory --enable-nontrapping-float-to-int target/web/clouds_bg.wasm -o target/web/clouds_bg.wasm
+fi
+cp web/* target/web/
+echo "built target/web ($(du -sh target/web | cut -f1))"

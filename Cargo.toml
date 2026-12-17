@@ -12,16 +12,17 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 bytemuck = { version = "1.25.2", features = ["derive"] }
 glam = { version = "0.34.3", features = ["bytemuck"] }
-wgpu = "31.0.1"
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "webgpu", "vulkan", "metal", "dx12"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook = "0.1.7"
 js-sys = "0.3.107"
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
-web-sys = "0.3.107"
+web-sys = { version = "0.3.107", features = ["HtmlCanvasElement", "console"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+png = "0.18.1"
 pollster = "1.0.3"
 
 [dev-dependencies]
