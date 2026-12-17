@@ -2,9 +2,10 @@
 //
 // sky_table fills the sky-view table: single scattering by air and haze, ray marched from the
 // eye's altitude through Hillaire's atmosphere, the sun's light reaching each point through
-// the atmosphere above it, and the ground where the ray meets it. sky_light integrates the
-// table into the sky's irradiance and gives the sun's, at the box's altitude. The drawing pass
-// shows the table behind everything, and the sun's disk.
+// the atmosphere above it, and the ground where the ray meets it. sky_light sums the same
+// scattering over the sky seen from the scene's altitude, whatever the eye's, into the sky's
+// irradiance, and gives the sun's. The drawing pass shows the table behind everything, and the
+// sun's disk.
 
 const TABLE: vec2<u32> = vec2<u32>(256u, 128u);
 

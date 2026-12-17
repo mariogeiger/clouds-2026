@@ -251,9 +251,9 @@ impl Renderer {
         use Slot::*;
         let sky_src = shaders::sky_compute();
         let sky_table = Kernel::new(gpu, &sky_src, "sky_table", &[Uniform, Write2d(HDR)], [16, 16, 1]);
-        let sky_light = Kernel::new(gpu, &sky_src, "sky_light", &[Uniform, Skip, Texture2d { filterable: true }, ReadWrite], [1, 1, 1]);
+        let sky_light = Kernel::new(gpu, &sky_src, "sky_light", &[Uniform, Skip, ReadWrite], [256, 1, 1]);
         let sky_table_group = sky_table.bind(gpu, &[whole(&frame_buffer), wgpu::BindingResource::TextureView(&table_view)]);
-        let sky_light_group = sky_light.bind(gpu, &[whole(&frame_buffer), wgpu::BindingResource::TextureView(&table_view), whole(&light_buffer)]);
+        let sky_light_group = sky_light.bind(gpu, &[whole(&frame_buffer), whole(&light_buffer)]);
         let light_src = shaders::light();
         let light_slots = [Uniform, Sampled3d, Sampler, Texture2d { filterable: false }, Write3d(HDR), Write3d(wgpu::TextureFormat::Rgba8Unorm)];
         let light_volume = Kernel::new(gpu, &light_src, "light_volume", &light_slots[..5], [4, 4, 4]);
