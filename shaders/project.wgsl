@@ -25,25 +25,25 @@ fn mass_change(i: u32, j: u32, k: u32) -> f32 {
 @compute @workgroup_size(16, 4, 4)
 fn divergence(@builtin(global_invocation_id) id: vec3<u32>) {
     if (any(id >= grid.n)) { return; }
-    rhs[at(id.x, id.y, id.z)] = select(0.0, -grid.d * mass_change(id.x, id.y, id.z), is_air(id.x, id.y, id.z));
+    rhs[checkered(id.x, id.y, id.z, grid.n)] = select(0.0, -grid.d * mass_change(id.x, id.y, id.z), is_air(id.x, id.y, id.z));
 }
 
 // ψ, and beyond the outflow the opposite of the last cell's: zero on the face.
-fn psi_at(i: u32, j: u32, k: u32) -> f32 { return select(-psi[at(i - 1u, j, k)], psi[at(i, j, k)], i < grid.n.x); }
+fn psi_at(i: u32, j: u32, k: u32) -> f32 { return select(-psi[checkered(i - 1u, j, k, grid.n)], psi[checkered(i, j, k, grid.n)], i < grid.n.x); }
 
 // The projected wind on the faces.
 fn projected_u(i: u32, j: u32, k: u32) -> f32 {
     let f = at_u(i, j, k);
     if (i == 0u) { return su[f]; }
-    return select(0.0, su[f] - (psi_at(i, j, k) - psi[at(i - 1u, j, k)]) / grid.d, coef_x(i, j, k) > 0.0);
+    return select(0.0, su[f] - (psi_at(i, j, k) - psi[checkered(i - 1u, j, k, grid.n)]) / grid.d, coef_x(i, j, k) > 0.0);
 }
 fn projected_v(i: u32, j: u32, k: u32) -> f32 {
     let f = at_v(i, j, k);
-    return select(0.0, sv[f] - (psi[at(i, j, k)] - psi[at(i, j - 1u, k)]) / grid.d, coef_y(i, j, k) > 0.0);
+    return select(0.0, sv[f] - (psi[checkered(i, j, k, grid.n)] - psi[checkered(i, j - 1u, k, grid.n)]) / grid.d, coef_y(i, j, k) > 0.0);
 }
 fn projected_w(i: u32, j: u32, k: u32) -> f32 {
     let f = at_w(i, j, k);
-    return select(0.0, sw[f] - (psi[at(i, j, k)] - psi[at(i, j, k - 1u)]) / grid.d, coef_z(i, j, k) > 0.0);
+    return select(0.0, sw[f] - (psi[checkered(i, j, k, grid.n)] - psi[checkered(i, j, k - 1u, grid.n)]) / grid.d, coef_z(i, j, k) > 0.0);
 }
 
 @compute @workgroup_size(16, 4, 4)
@@ -75,7 +75,7 @@ fn leftover(@builtin(global_invocation_id) id: vec3<u32>) {
     let k = id.z;
     let m = r * (u[at_u(i + 1u, j, k)] - u[at_u(i, j, k)] + v[at_v(i, j + 1u, k)] - v[at_v(i, j, k)])
         + layers[k + 1u].rho_w * w[at_w(i, j, k + 1u)] - layers[k].rho_w * w[at_w(i, j, k)];
-    rhs[at(i, j, k)] = select(0.0, m, is_air(i, j, k));
+    rhs[checkered(i, j, k, grid.n)] = select(0.0, m, is_air(i, j, k));
 }
 
 // The state of rest: the sounding everywhere, its wind on every open face.

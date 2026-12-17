@@ -16,7 +16,7 @@
 //! to back.
 
 use crate::gpu::{Gpu, Kernel, STORAGE, Slot, whole};
-use crate::pressure::Multigrid;
+use crate::pressure::{Multigrid, checkered_len};
 use crate::shaders;
 use crate::sounding::{Layer, Sounding};
 
@@ -97,6 +97,7 @@ pub struct Atmosphere {
     air: [wgpu::Buffer; 2],
     parity: usize,
     pub moved: wgpu::Buffer,
+    /// The pressure's ψ and its source, colour by colour (shaders/checkered.wgsl).
     pub psi: wgpu::Buffer,
     pub rhs: wgpu::Buffer,
     /// Per column: rain and snow fallen (mm), precipitation now (mm/h), air temperature (K).
@@ -164,8 +165,8 @@ impl Atmosphere {
         let align = gpu.device.limits().min_storage_buffer_offset_alignment as u64;
         let (sizes, offsets) = wind_layout(n, align);
         let moved = gpu.words("moved", ((offsets[2] + sizes[2]) / 4) as usize);
-        let psi = gpu.words("psi", cells);
-        let rhs = gpu.words("rhs", cells);
+        let psi = gpu.words("psi", checkered_len(n));
+        let rhs = gpu.words("rhs", checkered_len(n));
         let ground = gpu.words("ground", 4 * nx * ny);
         let cover = gpu.words("cover", nx * ny);
         let density = gpu.device.create_texture(&wgpu::TextureDescriptor {

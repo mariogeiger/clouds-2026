@@ -11,7 +11,13 @@
 // equation on its own cells: open areas add up (coarsen.wgsl), gaps follow from the widths,
 // sources add up. One V-cycle smooths with red-black Gauss–Seidel, restricts the residual,
 // and adds back the coarse correction interpolated trilinearly between the true centres. A
-// header, pressure_fine.wgsl or pressure_coarse.wgsl, gives the level's open areas.
+// header, pressure_fine.wgsl or pressure_coarse.wgsl, gives the level's conductances.
+//
+// Red cells have i + j + k even (colour 0), black ones odd, and every level stores them colour
+// by colour (checkered.wgsl). A black half-sweep ends the smoothing before the restriction,
+// which leaves no residual on the black cells: only the red ones are restricted. A black
+// half-sweep begins the smoothing after the prolongation and reads no black value: only the
+// red cells take the correction.
 
 struct Level {
     n: vec3<u32>,     // cells of this level
@@ -29,8 +35,8 @@ struct Level {
 @group(0) @binding(10) var<storage, read_write> coarse_x: array<f32>;
 @group(0) @binding(14) var<storage, read> coarse_active: array<f32>;
 
-fn idx(i: u32, j: u32, k: u32) -> u32 { return (k * level.n.y + j) * level.n.x + i; }
-fn idx_coarse(i: u32, j: u32, k: u32) -> u32 { return (k * level.nc.y + j) * level.nc.x + i; }
+fn idx(i: u32, j: u32, k: u32) -> u32 { return checkered(i, j, k, level.n); }
+fn idx_coarse(i: u32, j: u32, k: u32) -> u32 { return checkered(i, j, k, level.nc); }
 
 // Width, in finest cells, of cell i of a level of n cells and scale s along an axis of n0:
 // every cell is s wide but the last, which holds what remains.
@@ -60,30 +66,32 @@ fn gz(i: u32, j: u32, k: u32) -> f32 {
     return select(0.0, a / gap(k, level.n.z, level.n0.z), a > 0.0);
 }
 
-// (Σ G_f, Σ G_f ψ_neighbour) of cell (i, j, k); the outflow face's neighbour is ψ = 0.
+// The conductances G_f of a cell's faces −x, −y, −z (lower) and +x, +y, +z (upper), given by
+// the header's conductances(i, j, k): 0 where a face is shut.
+struct Faces {
+    lower: vec3<f32>,
+    upper: vec3<f32>,
+}
+
+// (Σ G_f, Σ G_f ψ_f) of cell (i, j, k), whose neighbours across the lower faces hold ψ_f =
+// lower and across the upper ones upper; 0 where there is none, which leaves the outflow
+// face's neighbour at ψ = 0 (the other faces at the walls are shut).
+fn balance(i: u32, j: u32, k: u32, lower: vec3<f32>, upper: vec3<f32>) -> vec2<f32> {
+    let g = conductances(i, j, k);
+    return vec2<f32>(dot(g.lower + g.upper, vec3<f32>(1.0)), dot(g.lower, lower) + dot(g.upper, upper));
+}
+
 fn neighbours(i: u32, j: u32, k: u32) -> vec2<f32> {
     let n = level.n;
-    var diag = 0.0;
-    var sum = 0.0;
-    let w = gx(i, j, k);
-    diag += w;
-    if (i > 0u) { sum += w * x[idx(i - 1u, j, k)]; }
-    let e = gx(i + 1u, j, k);
-    diag += e;
-    if (i + 1u < n.x) { sum += e * x[idx(i + 1u, j, k)]; }
-    let s = gy(i, j, k);
-    diag += s;
-    if (j > 0u) { sum += s * x[idx(i, j - 1u, k)]; }
-    let nn = gy(i, j + 1u, k);
-    diag += nn;
-    if (j + 1u < n.y) { sum += nn * x[idx(i, j + 1u, k)]; }
-    let dn = gz(i, j, k);
-    diag += dn;
-    if (k > 0u) { sum += dn * x[idx(i, j, k - 1u)]; }
-    let up = gz(i, j, k + 1u);
-    diag += up;
-    if (k + 1u < n.z) { sum += up * x[idx(i, j, k + 1u)]; }
-    return vec2<f32>(diag, sum);
+    var lower = vec3<f32>(0.0);
+    var upper = vec3<f32>(0.0);
+    if (i > 0u) { lower.x = x[idx(i - 1u, j, k)]; }
+    if (i + 1u < n.x) { upper.x = x[idx(i + 1u, j, k)]; }
+    if (j > 0u) { lower.y = x[idx(i, j - 1u, k)]; }
+    if (j + 1u < n.y) { upper.y = x[idx(i, j + 1u, k)]; }
+    if (k > 0u) { lower.z = x[idx(i, j, k - 1u)]; }
+    if (k + 1u < n.z) { upper.z = x[idx(i, j, k + 1u)]; }
+    return balance(i, j, k, lower, upper);
 }
 
 @compute @workgroup_size(16, 4, 4)
@@ -96,15 +104,15 @@ fn relax(@builtin(global_invocation_id) id: vec3<u32>) {
     if (a.x > 0.0) { x[idx(i, j, k)] = (b[idx(i, j, k)] + a.y) / a.x; }
 }
 
-// The residual s − Aψ summed over each coarse cell's children: the coarse source. The coarse
-// solution starts from 0.
+// The residual s − Aψ summed over each coarse cell's children of colour level.color, the
+// others' being 0: the coarse source. The coarse solution starts from 0.
 @compute @workgroup_size(16, 4, 4)
 fn restrict_residual(@builtin(global_invocation_id) id: vec3<u32>) {
     if (any(id >= level.nc)) { return; }
     var r = 0.0;
     for (var o = 0u; o < 8u; o++) {
         let f = 2u * id + vec3<u32>(o & 1u, (o >> 1u) & 1u, o >> 2u);
-        if (all(f < level.n)) {
+        if (all(f < level.n) && ((f.x + f.y + f.z) & 1u) == level.color) {
             let a = neighbours(f.x, f.y, f.z);
             if (a.x > 0.0) { r += b[idx(f.x, f.y, f.z)] - (a.x * x[idx(f.x, f.y, f.z)] - a.y); }
         }
@@ -143,8 +151,10 @@ fn lean(f: u32, nf: u32, nc: u32, n0: u32, far_mirror: bool) -> Lean {
     return Lean(o, abs(xf - xp) / abs(xo - xp));
 }
 
+// The correction added to the cells of colour level.color, one thread per pair along x.
 @compute @workgroup_size(16, 4, 4)
-fn add_correction(@builtin(global_invocation_id) id: vec3<u32>) {
+fn add_correction(@builtin(global_invocation_id) pair: vec3<u32>) {
+    let id = vec3<u32>(2u * pair.x + ((pair.y + pair.z + level.color) & 1u), pair.y, pair.z);
     if (any(id >= level.n) || !is_active(id.x, id.y, id.z)) { return; }
     let n = level.n;
     let nc = level.nc;

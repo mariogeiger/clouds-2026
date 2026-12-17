@@ -62,6 +62,11 @@ fn slots(fine: bool, used: [bool; 6]) -> Vec<Slot> {
     s
 }
 
+/// The words a level of `n` cells takes in the layout of shaders/checkered.wgsl.
+pub fn checkered_len(n: [u32; 3]) -> usize {
+    2 * n[0].div_ceil(2) as usize * n[1] as usize * n[2] as usize
+}
+
 pub fn dims_below(n: [u32; 3]) -> [u32; 3] {
     n.map(|a| a.div_ceil(2))
 }
@@ -87,26 +92,25 @@ impl Multigrid {
         while dims.last().unwrap().iter().product::<u32>() > 64 && dims.len() < depth {
             dims.push(dims_below(*dims.last().unwrap()));
         }
-        let cells = |n: [u32; 3]| (n[0] * n[1] * n[2]) as usize;
         let faces = |n: [u32; 3]| {
             [(n[0] + 1) * n[1] * n[2], n[0] * (n[1] + 1) * n[2], n[0] * n[1] * (n[2] + 1)].map(|f| f as usize)
         };
         let xs: Vec<wgpu::Buffer> = dims
             .iter()
             .enumerate()
-            .map(|(l, &d)| if l == 0 { psi.clone() } else { gpu.words("mg x", cells(d)) })
+            .map(|(l, &d)| if l == 0 { psi.clone() } else { gpu.words("mg x", checkered_len(d)) })
             .collect();
         let bs: Vec<wgpu::Buffer> = dims
             .iter()
             .enumerate()
-            .map(|(l, &d)| if l == 0 { rhs.clone() } else { gpu.words("mg b", cells(d)) })
+            .map(|(l, &d)| if l == 0 { rhs.clone() } else { gpu.words("mg b", checkered_len(d)) })
             .collect();
         let weights: Vec<Option<[wgpu::Buffer; 3]>> = dims
             .iter()
             .enumerate()
             .map(|(l, &d)| (l > 0).then(|| faces(d).map(|f| gpu.words("mg weights", f))))
             .collect();
-        let actives: Vec<wgpu::Buffer> = dims.iter().map(|&d| gpu.words("mg active", cells(d))).collect();
+        let actives: Vec<wgpu::Buffer> = dims.iter().map(|&d| gpu.words("mg active", checkered_len(d))).collect();
         let uniforms: Vec<[wgpu::Buffer; 2]> = dims
             .iter()
             .enumerate()
@@ -156,7 +160,7 @@ impl Multigrid {
                 prolong: prolong_group,
             });
         }
-        let residual_out = gpu.words("mg residual", cells(n));
+        let residual_out = gpu.words("mg residual", checkered_len(n));
         let mut r = head(0, 0);
         r.extend([whole(psi), whole(rhs), whole(&residual_out)]);
         let residual_group = residual.bind(gpu, &r);
@@ -200,6 +204,7 @@ impl Multigrid {
 
     /// One V-cycle on A ψ = rhs.
     pub fn vcycle(&self, pass: &mut wgpu::ComputePass) {
+        assert!(self.pre >= 1 && self.post >= 1, "the restriction and the prolongation lean on the smoothing around them");
         let last = self.levels.len() - 1;
         for l in 0..last {
             for _ in 0..self.pre {
@@ -212,7 +217,8 @@ impl Multigrid {
             self.sweep(pass, last, [0, 1]);
         }
         for l in (0..last).rev() {
-            self.prolong[(l > 0) as usize].run(pass, self.levels[l].prolong.as_ref().unwrap(), self.levels[l].n);
+            let n = self.levels[l].n;
+            self.prolong[(l > 0) as usize].run(pass, self.levels[l].prolong.as_ref().unwrap(), [n[0].div_ceil(2), n[1], n[2]]);
             for _ in 0..self.post {
                 self.sweep(pass, l, [1, 0]);
             }

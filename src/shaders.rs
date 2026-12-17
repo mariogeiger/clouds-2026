@@ -36,14 +36,16 @@ pub fn advect_wind() -> String {
 const CODING: &str = include_str!("../shaders/coding.wgsl");
 
 pub fn project() -> String {
-    [COMMON, include_str!("../shaders/project.wgsl")].concat()
+    [COMMON, CHECKERED, include_str!("../shaders/project.wgsl")].concat()
 }
 
 /// The pressure kernels of the finest level (`fine`) or of a coarser one.
 pub fn pressure(fine: bool) -> String {
     let p = include_str!("../shaders/pressure.wgsl");
-    if fine { [COMMON, include_str!("../shaders/pressure_fine.wgsl"), p].concat() } else { [include_str!("../shaders/pressure_coarse.wgsl"), p].concat() }
+    if fine { [COMMON, include_str!("../shaders/pressure_fine.wgsl"), CHECKERED, p].concat() } else { [include_str!("../shaders/pressure_coarse.wgsl"), CHECKERED, p].concat() }
 }
+
+const CHECKERED: &str = include_str!("../shaders/checkered.wgsl");
 
 pub fn coarsen(fine: bool) -> String {
     [pressure(fine).as_str(), include_str!("../shaders/coarsen.wgsl")].concat()
