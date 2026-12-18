@@ -47,7 +47,8 @@ The page (`web/`) fits the visitor's GPU. It times a frame's steps there, drawin
 and takes the largest grid whose steps fit 10 ms, a step costing as its cells; the device
 remembers it (200³ on an RTX 5080 today), and the Grid control or `?n=` chooses otherwise.
 It draws fewer pixels while frames come slower than 25 a second. On a touch screen, drag to
-turn, two fingers to move, pinch to zoom; on a small one, the controls fold away.
+turn, two fingers to move, pinch to zoom; on a small one, the controls fold away. On a
+keyboard, as in 2013: W A S D move, Q E turn, R F tilt, + − zoom, 1 to 6 the views.
 
 ## Building
 

@@ -107,6 +107,56 @@ function settle(asked, built, cost) {
   return fits < built && cost <= 1.25 * STEP_BUDGET ? built : fits;
 }
 
+// The keys, by their place on the keyboard whatever its layout, as in 2013: W S forward and
+// back and A D sideways, as dragging with the right button does; Q E turn about the target
+// and R F raise and lower the eye, as dragging does; + − zoom; 1 to 6 the views. Held, they
+// move by their rates a second (fractions of the view, as a drag), Shift three times faster.
+const MOVES = {
+  KeyW: ['pan', 0, 0.5], KeyS: ['pan', 0, -0.5], KeyA: ['pan', 0.5, 0], KeyD: ['pan', -0.5, 0],
+  ArrowUp: ['pan', 0, 0.5], ArrowDown: ['pan', 0, -0.5],
+  KeyQ: ['orbit', -0.25, 0], KeyE: ['orbit', 0.25, 0], ArrowLeft: ['orbit', -0.25, 0], ArrowRight: ['orbit', 0.25, 0],
+  KeyR: ['orbit', 0, 0.25], KeyF: ['orbit', 0, -0.25],
+  Equal: ['zoom', -0.8], NumpadAdd: ['zoom', -0.8], Minus: ['zoom', 0.8], NumpadSubtract: ['zoom', 0.8],
+};
+const VIEWS = ['aerial', 'zermatt', 'cervinia', 'lee', 'above', 'forest'];
+
+// Whether the control that has the focus wants this key itself: a menu, or a slider its arrows.
+function owned(e) {
+  const t = e.target;
+  if (t.tagName === 'SELECT' || t.tagName === 'TEXTAREA') return true;
+  if (t.tagName !== 'INPUT') return false;
+  return t.type !== 'range' || /^(Arrow|Page|Home|End)/.test(e.code);
+}
+
+// Follows the keys held; the returned function moves the camera by them over `dt` seconds.
+function keyboard(clouds) {
+  const held = new Set();
+  let fast = false;
+  window.addEventListener('keydown', e => {
+    fast = e.shiftKey;
+    if (e.ctrlKey || e.metaKey || e.altKey || owned(e)) return;
+    const view = /^(Digit|Numpad)([1-6])$/.exec(e.code);
+    if (view) {
+      clouds.view(VIEWS[view[2] - 1]);
+    } else if (MOVES[e.code]) {
+      held.add(e.code);
+    } else {
+      return;
+    }
+    e.preventDefault();
+  });
+  window.addEventListener('keyup', e => { fast = e.shiftKey; held.delete(e.code); });
+  window.addEventListener('blur', () => held.clear());
+  return dt => {
+    const t = dt * (fast ? 3 : 1);
+    for (const code of held) {
+      const [how, x, y] = MOVES[code];
+      if (how === 'zoom') clouds.zoom(Math.exp(x * t));
+      else clouds[how](x * t, y * t);
+    }
+  };
+}
+
 function hours(h) {
   const m = Math.floor((h % 1) * 60);
   return `${Math.floor(h)}:${String(m).padStart(2, '0')}`;
@@ -136,6 +186,7 @@ function controls(clouds) {
   const reload = (key, value) => { query.set(key, value); location.search = query.toString(); };
   const windFrom = document.getElementById('wind-from'), grid = document.getElementById('grid');
   windFrom.value = String(s.wind_from);
+  if (!automatic && ![...grid.options].some(o => o.value === query.get('n'))) grid.add(new Option(`${query.get('n')}³`, query.get('n')));
   grid.value = automatic ? '' : query.get('n');
   windFrom.addEventListener('change', () => reload('wind', windFrom.value));
   grid.addEventListener('change', () => {
@@ -209,13 +260,16 @@ async function main() {
   pointer(clouds);
   controls(clouds);
   window.addEventListener('resize', () => fit(clouds));
+  const keys = keyboard(clouds);
   const start = performance.now();
-  let last = start, steps = JSON.parse(clouds.status()).steps, frames = 0, rate = 0;
+  let last = start, previous = start, steps = JSON.parse(clouds.status()).steps, frames = 0, rate = 0;
   const tick = () => {
+    const now = performance.now();
+    keys(Math.min(0.1, (now - previous) / 1000));
+    previous = now;
     fit(clouds);
     clouds.frame();
     frames += 1;
-    const now = performance.now();
     if (now - last > 1000) {
       const s = JSON.parse(clouds.status());
       rate = (s.steps - steps) / ((now - last) / 1000);

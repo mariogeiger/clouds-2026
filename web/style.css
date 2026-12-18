@@ -27,6 +27,8 @@ canvas#view:active { cursor: grabbing; }
 #panel .views button { padding: 3px 2px; }
 #panel .links { margin: 6px 0 0; font-size: 12px; opacity: 0.8; }
 #panel a { color: #9cc4ff; }
+#panel kbd { font: 11px/1 ui-monospace, monospace; padding: 1px 4px; margin: 0 1px; border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.3); background: rgba(255, 255, 255, 0.08); }
 #panel #fold { display: block; margin: -4px 0 8px auto; }
 #panel.folded { width: auto; padding: 8px; }
 #panel.folded > :not(#fold) { display: none; }
